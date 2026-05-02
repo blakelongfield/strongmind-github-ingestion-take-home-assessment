@@ -1,0 +1,66 @@
+services:
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: github_ingestor
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: github_ingestor_development
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    # Host 5432 is often taken by a local Postgres; map to 5433 for host tools (psql, GUI).
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U github_ingestor -d github_ingestor_development"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    command: bundle exec rails server -b 0.0.0.0
+    environment:
+      DATABASE_URL: postgres://github_ingestor:password@db:5432/github_ingestor_development
+      RAILS_ENV: development
+      RAILS_LOG_TO_STDOUT: "true"
+    # Host 3000 is often used by another Rails/server; app reachable at http://localhost:3001
+    ports:
+      - "3001:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - .:/app
+
+  ingest:
+    build: .
+    command: bundle exec rake github:ingest
+    environment:
+      DATABASE_URL: postgres://github_ingestor:password@db:5432/github_ingestor_development
+      RAILS_ENV: development
+      RAILS_LOG_TO_STDOUT: "true"
+      # Optional PAT: set GITHUB_TOKEN in .env (copy from .env.example)
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      # How many poll cycles to run (leave unset for continuous/infinite mode)
+      # INGEST_CYCLES: "5"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - .:/app
+
+  test:
+    build: .
+    command: bundle exec rspec
+    environment:
+      DATABASE_URL: postgres://github_ingestor:password@db:5432/github_ingestor_test
+      RAILS_ENV: test
+      RAILS_LOG_TO_STDOUT: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - .:/app
+
+volumes:
+  postgres_data:
