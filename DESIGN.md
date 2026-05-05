@@ -4,8 +4,11 @@
 
 The goal is a background service that continuously harvests GitHub public push events,
 structures them for future querying, and enriches them with contextual actor/repo data —
-all without authenticated GitHub access, meaning rate limits are tight and must be
-treated as a first-class concern rather than an afterthought.
+with **unauthenticated** GitHub access as the graded path (60 req/hr), meaning rate limits
+are tight and must be treated as a first-class concern rather than an afterthought.
+
+Optional `GITHUB_TOKEN` is supported for local development only; submission instructions
+ask for the public API without auth.
 
 Three tensions defined the design:
 1. **Throughput vs. quota** — unauthenticated GitHub gives 60 req/hr total.
@@ -52,7 +55,7 @@ Docker Compose restarts it on crash.
 | `push_events`       | One row per GitHub PushEvent. Structured + raw JSON stored.|
 | `actor_enrichments` | One row per GitHub login; fetched once, never re-fetched.  |
 | `repo_enrichments`  | One row per repo ID; same dedup strategy.                  |
-| `ingestion_cursors` | Tracks ETag and last_event_id for restart safety.          |
+| `ingestion_cursors` | Stores ETag / poll interval; `last_event_id` records the max event id from the last full JSON response (visibility only). |
 
 All tables use PostgreSQL-native `jsonb` for raw payloads, enabling future
 GIN-indexed JSON querying without schema changes.
@@ -69,9 +72,11 @@ in one cycle.
 **Solutions applied:**
 
 1. **ETag / Conditional GET on `/events`**
-   The main poll uses `If-None-Match`. A 304 response costs zero rate-limit
-   quota and is counted as "nothing new". We persist the ETag in
-   `ingestion_cursors` so it survives restarts.
+   The main poll uses `If-None-Match`. A 304 means "nothing new" so we skip
+   re-parsing the body. Check GitHub’s current REST documentation for how
+   conditional requests interact with rate limiting; we treat ETag polling as the
+   primary way to avoid redundant work. We persist the ETag in `ingestion_cursors`
+   so it survives restarts.
 
 2. **Respect `X-Poll-Interval`**
    GitHub returns a `X-Poll-Interval` header (typically 60s). We never sleep
@@ -85,22 +90,25 @@ in one cycle.
 
 4. **Graceful backoff on RateLimitedError**
    When `X-RateLimit-Remaining` hits 0 we compute `reset_at - now` and sleep
-   that duration exactly, then resume. No crash, no spin-loop.
+   that duration inside the cycle handler, then resume. No crash, no spin-loop.
+   The outer loop also sleeps for `X-Poll-Interval` afterward, so after a limit
+   hit you may see **two** sleeps in sequence by design (extra conservative).
 
 ---
 
 ## Idempotency & Restart Safety (Extension B)
 
 - `push_events.github_id` has a `UNIQUE` index. Duplicate events from repeated
-  polls are silently skipped via `RecordNotUnique` rescue — no guard code needed
-  in the happy path.
-- `ingestion_cursors.last_event_id` stores the highest event ID seen. After a
-  restart, events older than this are skipped even if GitHub re-serves them.
+  polls are skipped (validation / `RecordNotUnique`) — that is the restart story
+  for ingestion.
 - `ingestion_cursors.etag` persists the ETag across restarts, so the first
   post-restart poll is a conditional GET.
+- `ingestion_cursors.last_event_id` stores the maximum event `id` from the last
+  poll that returned a JSON body — useful for debugging; **idempotency does not
+  depend on skipping by id** (GitHub can reorder within the feed window).
 - Enrichment is idempotent: `ActorEnrichment` and `RepoEnrichment` both have
-  unique indexes. A failed enrichment leaves `enrichment_status = 'failed'`
-  so events can be retried without re-fetching already-enriched ones.
+  unique indexes. Events with `enrichment_status` **pending** or **failed** are
+  eligible for the next enrichment pass (ingestion loop or `rake github:enrich`).
 
 ---
 
@@ -136,7 +144,7 @@ in one cycle.
 | No Sidekiq / job queue | Removes ops burden; enrichment slightly delayed (runs after each ingest cycle) |
 | `jsonb` raw payload | Future-proof for JSON querying; slight write overhead vs plain `text` |
 | No auth token | Limits to 60 req/hr; authenticated token would give 5000/hr but was excluded by spec |
-| Enrichment as best-effort | A failed enrichment doesn't block the next poll cycle; events are marked `failed` and can be retried |
+| Enrichment as best-effort | Hard failures set `failed` and are picked up on the next enrichment pass (or `rake github:enrich`); rate limits leave `pending` |
 
 ---
 

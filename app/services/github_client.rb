@@ -7,11 +7,13 @@
 # Rate-limit strategy (unauthenticated if no token):
 #   - GitHub allows 60 requests/hour per IP.
 #   - We use ETag / conditional GET so unchanged responses cost nothing
-#     (GitHub does not count 304s against the rate limit quota).
+#     (see GitHub docs for how 304 interacts with rate limits).
 #   - When the X-RateLimit-Remaining header reaches 0 we raise RateLimitedError
 #     with the reset timestamp so callers can back off rather than burning retries.
 #   - We also honour the X-Poll-Interval header GitHub returns for /events.
 #
+require "addressable/uri"
+
 class GithubClient
   BASE_URL = "https://api.github.com"
 
@@ -64,9 +66,12 @@ class GithubClient
 
   # Generic GET by URL — used for actor/repo enrichment.
   # Returns parsed Hash or raises.
+  #
+  # Uses Addressable because Ruby's URI rejects valid GitHub URLs whose path
+  # contains bot logins like `github-actions[bot]` (square brackets).
   def fetch_url(url)
-    uri = URI.parse(url)
-    response = connection.get(uri.request_uri)
+    path = Addressable::URI.parse(url).request_uri
+    response = connection.get(path)
 
     handle_rate_limit!(response)
 

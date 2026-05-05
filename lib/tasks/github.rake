@@ -7,7 +7,7 @@ namespace :github do
     orchestrator.run
   end
 
-  desc "Enrich any pending or failed PushEvents"
+  desc "Enrich push events with pending or failed enrichment (manual / batch retry)"
   task enrich: :environment do
     EnrichmentService.new.enrich_pending(batch_size: 100)
   end

@@ -41,4 +41,15 @@ RSpec.describe PushEvent, type: :model do
       expect(described_class.pending_enrichment).not_to include(enriched_event)
     end
   end
+
+  describe ".awaiting_enrichment" do
+    it "returns pending and failed events, not enriched" do
+      pending_event = create(:push_event, enrichment_status: "pending", github_id: "p1")
+      failed_event  = create(:push_event, enrichment_status: "failed", github_id: "f1")
+      enriched      = create(:push_event, enrichment_status: "enriched", github_id: "e1")
+
+      expect(described_class.awaiting_enrichment).to contain_exactly(pending_event, failed_event)
+      expect(described_class.awaiting_enrichment).not_to include(enriched)
+    end
+  end
 end

@@ -20,8 +20,9 @@ class EnrichmentService
     @client = client
   end
 
+  # Processes rows with enrichment_status `pending` or `failed` (retries).
   def enrich_pending(batch_size: 50)
-    events = PushEvent.pending_enrichment.limit(batch_size)
+    events = PushEvent.awaiting_enrichment.limit(batch_size)
 
     if events.empty?
       Rails.logger.info "[EnrichmentService] No pending events to enrich"

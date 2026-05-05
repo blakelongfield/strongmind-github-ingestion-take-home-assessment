@@ -1,13 +1,12 @@
 # Responsible for:
 #   1. Filtering raw GitHub event payloads to PushEvent type only.
-#   2. Persisting each PushEvent idempotently (INSERT ... ON CONFLICT DO NOTHING).
+#   2. Persisting each PushEvent idempotently via unique index on github_id
+#      (create + rescue RecordNotUnique / validation on duplicate).
 #   3. Returning stats for the caller / logging.
 #
 # Idempotency (Extension B):
-#   We use github_id as the unique natural key. Duplicate events from repeated
-#   polls are silently skipped via the unique index + upsert strategy.
-#   This makes ingestion fully restartable — re-running after a crash yields
-#   the same DB state as if it had never crashed.
+#   Duplicate events from repeated polls hit the unique index on github_id and
+#   are counted as skipped. Re-running after a crash yields a consistent DB.
 #
 class EventIngestionService
   Result = Struct.new(:inserted, :skipped, :errors, keyword_init: true)
@@ -24,7 +23,7 @@ class EventIngestionService
         process_event(raw)
         inserted += 1
       rescue ActiveRecord::RecordNotUnique
-        # Duplicate from DB unique index (concurrent insert / upsert path).
+        # Duplicate from DB unique index (race or repeated poll).
         skipped += 1
         Rails.logger.debug "[EventIngestionService] Skipped duplicate event #{raw['id']}"
       rescue ActiveRecord::RecordInvalid => e

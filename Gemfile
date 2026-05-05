@@ -6,6 +6,7 @@ gem "puma"
 gem "bootsnap", require: false
 gem "faraday"
 gem "faraday-retry"
+gem "addressable"
 
 group :development, :test do
   gem "debug"

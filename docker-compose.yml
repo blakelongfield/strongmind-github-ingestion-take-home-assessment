@@ -39,7 +39,7 @@ services:
       DATABASE_URL: postgres://github_ingestor:password@db:5432/github_ingestor_development
       RAILS_ENV: development
       RAILS_LOG_TO_STDOUT: "true"
-      # Optional PAT: set GITHUB_TOKEN in .env (copy from .env.example)
+      # Optional PAT for local dev only — see .env.example (assessment: leave unset)
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       # How many poll cycles to run (leave unset for continuous/infinite mode)
       # INGEST_CYCLES: "5"

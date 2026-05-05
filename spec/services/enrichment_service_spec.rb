@@ -73,5 +73,21 @@ RSpec.describe EnrichmentService do
         expect(event.reload.enrichment_status).to eq("failed")
       end
     end
+
+    context "when an event previously failed enrichment" do
+      let!(:event) do
+        create(:push_event, enrichment_status: "failed", github_id: "retry-event")
+      end
+
+      before do
+        stub_actor_api
+        stub_repo_api
+      end
+
+      it "retries and marks enriched when GitHub succeeds" do
+        service.enrich_pending
+        expect(event.reload.enrichment_status).to eq("enriched")
+      end
+    end
   end
 end

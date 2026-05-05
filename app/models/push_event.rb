@@ -14,6 +14,8 @@ class PushEvent < ApplicationRecord
 
   scope :pending_enrichment, -> { where(enrichment_status: "pending") }
   scope :failed_enrichment,  -> { where(enrichment_status: "failed") }
+  # Pending plus failed so transient errors can be retried by the next enrichment pass.
+  scope :awaiting_enrichment, -> { where(enrichment_status: %w[pending failed]) }
 
   def mark_enriched!
     update!(enrichment_status: "enriched")

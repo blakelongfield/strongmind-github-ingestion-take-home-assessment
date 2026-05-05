@@ -24,7 +24,7 @@ This will:
 - Build the Rails image
 - Start PostgreSQL
 - Run `db:create` and `db:migrate` automatically via the entrypoint
-- Start the Rails API server on http://localhost:3000
+- Start the Rails API server at **http://localhost:3001** (host port mapped from container `3000`; see `docker-compose.yml`)
 
 ### 2. Run Ingestion
 
@@ -57,7 +57,7 @@ docker compose run --rm test
 
 ### Logs to expect
 
-**During ingestion (`docker compose logs -f ingest`):**
+**During ingestion:** run `docker compose run --rm ingest` in a terminal and watch **that process’s stdout** (recommended). If you run ingest as a long-lived Compose service instead, use `docker compose logs -f <service>`. Example lines:
 
 ```
 [Orchestrator] Starting ingestion loop (max_cycles=infinite)
@@ -121,16 +121,17 @@ SELECT enrichment_status, COUNT(*) FROM push_events GROUP BY enrichment_status;
 
 ```bash
 # List latest push events (structured fields, no raw JSON)
-curl http://localhost:3000/api/v1/push_events | jq .
+curl http://localhost:3001/api/v1/push_events | jq .
 
 # Inspect a specific event including raw payload
-curl http://localhost:3000/api/v1/push_events/1 | jq .
+curl http://localhost:3001/api/v1/push_events/1 | jq .
 ```
 
 ### How long before results appear
 
 - **First events:** within ~10–30 seconds of running `ingest` (time to fetch + persist)
-- **Enrichment:** within the same cycle — immediately after ingestion
+- **Enrichment:** within the same cycle after ingestion, and on later cycles even when
+  the events poll returns 304 (so backlog / retries still drain)
 - **Subsequent cycles:** GitHub's `X-Poll-Interval` is 60 seconds, so new events
   appear at most every 60 seconds
 
@@ -158,6 +159,15 @@ See [DESIGN.md](DESIGN.md) for the full design brief, tradeoffs, and architectur
 | `RAILS_ENV`          | `development` | Rails environment |
 | `INGEST_CYCLES`      | unset (infinite) | Number of poll cycles before stopping |
 | `RAILS_LOG_TO_STDOUT`| `true` | Ensures logs visible via `docker compose logs` |
+| `GITHUB_TOKEN`       | unset | **Optional.** Leave unset for the assessment (unauthenticated API). A PAT increases quota for local dev only; see `.env.example`. |
+
+### Retrying enrichment
+
+Events move to `failed` when enrichment errors (other than rate-limit backoff). The main loop retries **pending** and **failed** rows. You can also run a one-off pass:
+
+```bash
+docker compose run --rm app bundle exec rake github:enrich
+```
 
 ---
 

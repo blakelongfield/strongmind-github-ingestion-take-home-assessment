@@ -64,20 +64,22 @@ class IngestionOrchestrator
 
     Rails.logger.info "[Orchestrator] Fetched #{raw_events.size} raw events (etag=#{meta[:etag]})"
 
-    result = @ingestion.call(raw_events)
+    @ingestion.call(raw_events)
 
-    # Update last_event_id for restart safety — we skip events older than this.
+    # Highest GitHub event id in this response (operational visibility / debugging).
     if raw_events.any?
       latest_id = raw_events.map { |e| e["id"] }.max
       cursor.update!(last_event_id: latest_id)
     end
 
-    @enrichment.enrich_pending if result.inserted > 0
+    @enrichment.enrich_pending
 
     meta[:poll_interval] || DEFAULT_POLL_INTERVAL
 
   rescue GithubClient::NotModifiedError
     Rails.logger.info "[Orchestrator] No new events (304). Sleeping."
+    # Still process backlog (e.g. pending/failed from rate limits or earlier cycles).
+    @enrichment.enrich_pending
     cursor.poll_interval_seconds || DEFAULT_POLL_INTERVAL
 
   rescue GithubClient::RateLimitedError => e
@@ -89,6 +91,7 @@ class IngestionOrchestrator
   rescue => e
     Rails.logger.error "[Orchestrator] Unexpected error in cycle: #{e.class} — #{e.message}"
     Rails.logger.error e.backtrace&.first(5)&.join("\n")
+    @enrichment.enrich_pending
     DEFAULT_POLL_INTERVAL # back off and retry next cycle
   end
 end

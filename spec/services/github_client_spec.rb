@@ -61,5 +61,17 @@ RSpec.describe GithubClient do
       result = client.fetch_url("https://api.github.com/users/octocat")
       expect(result["login"]).to eq("octocat")
     end
+
+    it "accepts GitHub bot URLs with square brackets in the path" do
+      stub_request(:get, %r{\Ahttps://api\.github\.com/users/github-actions})
+        .to_return(
+          status: 200,
+          headers: { "Content-Type" => "application/json" },
+          body: { "login" => "github-actions[bot]", "id" => 99 }.to_json,
+        )
+
+      url = "https://api.github.com/users/github-actions[bot]"
+      expect(client.fetch_url(url)["login"]).to eq("github-actions[bot]")
+    end
   end
 end
